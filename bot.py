@@ -145,7 +145,7 @@ def replay(data,args,r,btc_data=None):
             if i<6000:
                 continue
             if not st.pos:
-                if (i+5>len(b) or st.volume<=50e6 or halted or
+                if (st.volume<=50e6 or halted or
                     available<5 or i<args.lookback):
                     continue
                 end=(t-st.h[0].time)//(60*MINUTE)
@@ -191,7 +191,14 @@ def replay(data,args,r,btc_data=None):
                 print(json.dumps(dict(**st.record,end=t,reason=p.reason,tp1=p.half,
                     last_stop=p.stop,fees=p.fees,slippage=p.slippage,pnl=p.pnl)))
                 st.pos=None
-    result=dict(trades=trades,wins=wins,balance=round(balance,6),max_drawdown_usdt=round(dd,6))
+    marks=[]
+    for symbol,st in state.items():
+        if st.pos:
+            last=data[symbol][-1]
+            marks.append(dict(**st.record,reason="open",as_of=last.time,
+                              tp1=st.pos.half,stop=st.pos.stop,
+                              marked_pnl=st.pos.mark(last.close)))
+    result=dict(open_positions=marks,equity=round(balance+sum(m["marked_pnl"] for m in marks),6),trades=trades,wins=wins,balance=round(balance,6),max_drawdown_usdt=round(dd,6))
     print(json.dumps(result))
     return result
 
@@ -202,6 +209,7 @@ if __name__=='__main__':
     parser.add_argument('--btc')
     parser.add_argument('--sloped',action='store_true')
     parser.add_argument('--lookback',type=int,default=180)
+    parser.add_argument('--hold',type=int,default=0,help='0 disables timeout')
     parser.add_argument('--score',type=int,default=80)
     for name,value in [('offset',2),('min-natr',MIN_NATR),('entry',5),('take',5),('exit',5),
                        ('slip',1),('trail',.3),('stop',.5),('target',1)]:
@@ -210,7 +218,7 @@ if __name__=='__main__':
     if not (0<args.offset<=20 and 125<=args.lookback<=1000 and
             0<=args.score<=100 and args.min_natr>=0):
         parser.error('Invalid offset, history, score or volatility')
-    rules=Rules(args.entry,args.take,args.exit,args.slip,args.trail,args.stop,args.target)
+    rules=Rules(args.entry,args.take,args.exit,args.slip,args.trail,args.stop,args.target,hold=args.hold)
     if args.mode=='replay':
         if not args.csv:
             parser.error('--csv required')

@@ -44,7 +44,7 @@ def candidates(s,b,btc,confirmed=False,minimum=0):
                         yield t,s,d,sig,b[i:i+5],natr(f[i//5-100:i//5])
         vol+=b[i].volume-b[i-1440].volume
 
-def run(events,begin,end,score=80,rules=Rules(),minimum=0):
+def run(events,begin,end,score=80,rules=Rules(hold=5),minimum=0):
     busy={}
     rows=[]
     day=0
@@ -90,9 +90,9 @@ def stats(rows):
     return (len(rows),sum(x['net']>0 for x in rows),sum(x['tp1'] for x in rows),
             *[round(sum(x[k] for x in rows),6) for k in ('gross','fees','slip','net')],round(dd,6))
 
-cases={'A':{},'B':dict(rules=Rules(stop=.3,target=.7,trail=.2)),
-       'C':dict(rules=Rules(stop=.4,target=.8,trail=.3)),
-       'D':dict(rules=Rules(stop=.6,target=1.2,trail=.4)),
+cases={'A':{},'B':dict(rules=Rules(hold=5,stop=.3,target=.7,trail=.2)),
+       'C':dict(rules=Rules(hold=5,stop=.4,target=.8,trail=.3)),
+       'D':dict(rules=Rules(hold=5,stop=.6,target=1.2,trail=.4)),
        'NATR':dict(minimum=.35),'score70':dict(score=70)}
 
 def experiment(symbols,prefix):

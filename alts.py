@@ -28,9 +28,9 @@ def evaluate():
     events.sort()
     print('trades wins tp1 gross fees slip net drawdown')
     for first,last in [(1,4),(4,7)]:
-        for name,score,minimum,r in [('base',80,.5,Rules()),('active',70,.5,Rules()),
-                                    ('fast',70,.5,Rules(stop=.3,target=.7,trail=.2)),
-                                    ('higher',70,.8,Rules())]:
+        for name,score,minimum,r in [('base',80,.5,Rules(hold=5)),('active',70,.5,Rules(hold=5)),
+                                    ('fast',70,.5,Rules(hold=5,stop=.3,target=.7,trail=.2)),
+                                    ('higher',70,.8,Rules(hold=5))]:
             rows=run(events,month(first),month(last),score=score,minimum=minimum,rules=r)
             print(first,name,stats(rows),Counter(row['reason'] for row in rows))
             if not rows:

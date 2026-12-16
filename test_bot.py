@@ -27,7 +27,7 @@ class Tests(unittest.TestCase):
         self.assertIsNone(Position.open(sample()[0],1,[101],Rules()))
 
     def test_timeout(self):
-        p=Position(1,[100]*3,Rules(0,0,0,0))
+        p=Position(1,[100]*3,Rules(0,0,0,0,hold=5))
         for i in range(5):
             p.step(Bar(0,100,99.8,100,1))
         self.assertEqual((p.reason,p.pnl),('timeout',0))
@@ -135,3 +135,33 @@ class Tests(unittest.TestCase):
             scan(SimpleNamespace(min_natr=MIN_NATR))
         self.assertEqual([c.args[:2] for c in bars.call_args_list],
             [('PENGUUSDT','5m'),('SEIUSDT','5m'),('BTCUSDT','1h'),('SEIUSDT','1h')])
+
+    def test_no_timeout(self):
+        for d in (1,-1):
+            p=Position(d,[100]*3,Rules())
+            for i in range(90):
+                self.assertIsNone(p.step(Bar(i,100.1,99.9,100,1)))
+            self.assertAlmostEqual(p.mark(100),-.003)
+            self.assertEqual(p.step(Bar(91,101,99,100,1)),'stop')
+
+    def test_late_tp_and_trail(self):
+        p=Position(1,[100]*3,Rules())
+        for i in range(10):
+            p.step(Bar(i,100.1,99.9,100,1))
+        self.assertIsNone(p.step(Bar(11,101.2,100,101.1,1)))
+        self.assertTrue(p.half)
+        self.assertEqual(p.step(Bar(12,101.1,100,100,1)),'trail')
+        self.assertGreater(p.pnl,0)
+
+    def test_unclosed_position(self):
+        from bot import read,replay
+        from types import SimpleNamespace
+        from contextlib import redirect_stdout
+        import io
+        b=read('synthetic.csv')[:6061]
+        args=SimpleNamespace(lookback=180,score=0,offset=2,sloped=False,min_natr=0)
+        with redirect_stdout(io.StringIO()):
+            result=replay({'ALT':b},args,Rules())
+        self.assertEqual(result['trades'],0)
+        self.assertEqual(len(result['open_positions']),1)
+        self.assertLess(result['equity'],result['balance'])
