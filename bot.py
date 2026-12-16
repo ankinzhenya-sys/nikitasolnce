@@ -56,12 +56,18 @@ def entry_signal(b,d,h,btc,args):
         return
     return signal(b,d,args.offset,args.sloped,h,btc)
 
+def entry_time_allowed(t,args):
+    return not getattr(args,'utc_pm',False) or t%86400000>=43200000
+
 def scan(args):
     info=get('exchangeInfo')
     symbols={x['symbol']:x for x in info['symbols'] if x['status']=='TRADING'
              and x['contractType']=='PERPETUAL' and x['quoteAsset']=='USDT'}
     ranked=[]
     now=get('time')['serverTime']
+    if not entry_time_allowed(now,args):
+        print('Outside 12:00–24:00 UTC')
+        return
     clock=time.monotonic()
     def current():
         return now+int(1000*(time.monotonic()-clock))
@@ -77,6 +83,8 @@ def scan(args):
         if score<args.min_natr:
             continue
         now_s=current()
+        if not entry_time_allowed(now_s,args):
+            break
         h=bars(s,'1h',100,now_s)
         d=trend(h)
         if not d:
@@ -147,7 +155,7 @@ def replay(data,args,r,btc_data=None):
             if i<6000:
                 continue
             if not st.pos:
-                if (st.volume<=50e6 or halted or
+                if (not entry_time_allowed(t,args) or st.volume<=50e6 or halted or
                     available<5 or i<args.lookback):
                     continue
                 end=(t-st.h[0].time)//(60*MINUTE)
@@ -212,6 +220,7 @@ if __name__=='__main__':
     parser.add_argument('--grid',choices=['234','135'],help='Equal thirds, targets in net risk units, no trailing')
     parser.add_argument('--swing',action='store_true',help='Use a confirmed pivot as initial stop')
     parser.add_argument('--lock',action='store_true',help='Move grid stop once to break-even after first fill')
+    parser.add_argument('--utc-pm',action='store_true',help='Only allow new entries from 12:00 UTC until midnight')
     parser.add_argument('--three',action='store_true',help='Experimental 3-touch preset: SL 1%, TP1 2%, trail 0.5%')
     parser.add_argument('--sloped',action='store_true')
     parser.add_argument('--lookback',type=int,default=180)

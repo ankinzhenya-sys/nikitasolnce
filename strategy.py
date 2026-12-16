@@ -61,8 +61,17 @@ def signal(b,d,offset=2,sloped=False,hours=(),btc=0):
         return
     compression=1-atr(b[-6:])/a
     piv=[i for i in range(2,n-5) if edge[i]==max(edge[i-2:i+3])]
-    for j in reversed(piv):
-        for i in reversed(piv):
+    if not sloped:
+        # Either pivot can be the higher normalized edge. Its companion
+        # must lie within 0.25 ATR. Keep all pivots for touch counting.
+        factor=1-d*offset/10000
+        lo=c[-1]/factor-.25*a
+        hi=(c[-1]+.6*a)/factor
+        candidates=[k for k in piv if lo-1e-10*abs(lo)<=edge[k]<=hi+1e-10*abs(hi)]
+    else:
+        candidates=piv
+    for j in reversed(candidates):
+        for i in reversed(candidates):
             if j-i<6:
                 continue
             slope=(edge[j]-edge[i])/(j-i) if sloped else 0

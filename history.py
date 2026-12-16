@@ -11,9 +11,12 @@ MONTHS=['2025-12']+['2026-%02d'%i for i in range(1,7)]
 
 def download(name):
     symbol=name.split('-')[0]
-    route=(f'daily/aggTrades/{symbol}' if '-aggTrades-' in name else
+    route=(f'monthly/markPriceKlines/{symbol}/1m' if '-mark-' in name else
+           f'monthly/fundingRate/{symbol}' if '-fundingRate-' in name else
+           f'daily/aggTrades/{symbol}' if '-aggTrades-' in name else
            f'monthly/klines/{symbol}/1m')
-    url=f'https://data.binance.vision/data/futures/um/{route}/{name}'
+    remote=name.replace('-mark-', '-')
+    url=f'https://data.binance.vision/data/futures/um/{route}/{remote}'
     dest=ROOT/name
     for suffix in ('.CHECKSUM',''):
         path=ROOT/(name+suffix)
