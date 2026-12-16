@@ -10,7 +10,7 @@ class Experiments(unittest.TestCase):
         for i,p in [(100,96),(180,97),(303,98)]:
             bars[i]=Bar(i,p+.1,p-.1,p,1)
         q=quality(bars,1,100)
-        self.assertTrue(all(q.values()),q)
+        self.assertEqual({k for k,v in q.items() if not v},{'four','five'})
         self.assertEqual(q,quality([Bar(x.time,200-x.low,200-x.high,200-x.close,1) for x in bars],-1,100))
         bars[30]=Bar(30,101,100,100.5,1)
         self.assertFalse(quality(bars,1,100)['clear'])

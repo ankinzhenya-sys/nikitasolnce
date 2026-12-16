@@ -113,6 +113,20 @@ def quality(b,d,level):
             hits.append(j)
     depths=[(z-min(c[u:v]))/a for u,v in zip(hits,hits[1:])]
     obstacle=any(z+.25*a<edge[j]<z+.015*level for j in piv)
-    return dict(three=len(hits)>=3,age=bool(hits and 30<=len(b)-hits[0]<=360),
+    return dict(three=len(hits)>=3,four=len(hits)>=4,five=len(hits)>=5,age=bool(hits and 30<=len(b)-hits[0]<=360),
                 bounce=bool(depths and min(depths)>=1.5),clear=not obstacle,
                 shrink=len(depths)>=2 and depths[-2]>depths[-1]>((z-min(c[hits[-1]:]))/a))
+
+def swing_stop(b,d,entry,buffer=.1):
+    """Last unbroken five-bar pivot in 60 closed minutes, plus ATR buffer."""
+    if len(b)<60:
+        return None
+    bars=b[-60:]
+    lows=[x.low if d==1 else -x.high for x in bars]
+    pad=buffer*atr(bars)
+    for i in range(len(bars)-3,1,-1):
+        v=lows[i]
+        if (v<min(lows[i-2:i]) and v<=min(lows[i+1:]) and
+            v<d*entry and v-pad<d*bars[-1].close):
+            return d*(v-pad)
+    return None

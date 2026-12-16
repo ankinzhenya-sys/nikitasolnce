@@ -5,7 +5,7 @@ from urllib.error import HTTPError
 from strategy import Bar, trend, natr, setup
 
 from execution import Rules, Position
-from strategy import signal, btc_trend, quality
+from strategy import signal, btc_trend, quality, swing_stop
 from statistics import mean
 from pathlib import Path
 from itertools import groupby
@@ -85,6 +85,11 @@ def scan(args):
         sig=entry_signal(b,d,h,btc,args)
         if not sig:
             continue
+        rules=getattr(args,'rules',Rules())
+        anchor=swing_stop(b,d,sig.entries[0]) if rules.swing else None
+        if rules.swing and anchor is None:
+            continue
+        preview=Position(d,sig.entries,rules,anchor)
         q=get('ticker/bookTicker',symbol=s)
         bid,ask=float(q['bidPrice']),float(q['askPrice'])
         filters={f['filterType']:f for f in symbols[s]['filters']}
@@ -93,6 +98,8 @@ def scan(args):
             and get('time')['serverTime']//MINUTE==now_s//MINUTE):
             print(json.dumps(dict(symbol=s,direction=d,natr=score,btc=btc,
                 score=sig.score,signal=sig._asdict(),minimum=minimum,
+                full_fill_plan=dict(stop=preview.stop,risk=preview.risk,
+                                    targets=preview.targets or [preview.target]),
                 status='LOW_SCORE' if sig.score<args.score else
                 'GRID_TOO_SMALL' if minimum>5/3 else 'WATCH')),flush=True)
 
@@ -161,14 +168,15 @@ def replay(data,args,r,btc_data=None):
                 sig=entry_signal(b[i-args.lookback:i],st.d,st.hours,btc_cache[hour],args)
                 if not sig or sig.score<args.score:
                     continue
-                st.pos=Position.open(x,st.d,sig.entries,r)
+                anchor=swing_stop(b[i-60:i],st.d,sig.entries[0]) if r.swing else None
+                st.pos=Position.open(x,st.d,sig.entries,r,anchor)
                 if not st.pos:
                     continue
                 available-=5
                 reserved+=st.pos.nominal
                 st.record=dict(symbol=s,time=t,side=st.d,score=sig.score,points=sig.points,
                                level=sig.level,entries=st.pos.fills,avg=st.pos.avg,
-                               target=st.pos.target,initial_stop=st.pos.stop)
+                               target=st.pos.target,targets=st.pos.targets,risk=st.pos.risk,initial_stop=st.pos.stop)
                 st.vol=mean(y.volume for y in b[i-20:i])
                 st.record['breakout_volume']=None
             p=st.pos
@@ -182,7 +190,7 @@ def replay(data,args,r,btc_data=None):
                 dd=max(dd,peak-balance)
                 trades+=1
                 wins+=p.pnl>0
-                print(json.dumps(dict(**st.record,end=t,reason=p.reason,tp1=p.half,
+                print(json.dumps(dict(**st.record,end=t,reason=p.reason,tp1=p.half,grid_hits=p.hits,
                     last_stop=p.stop,fees=p.fees,slippage=p.slippage,pnl=p.pnl)))
                 st.pos=None
     marks=[]
@@ -201,6 +209,9 @@ if __name__=='__main__':
     parser.add_argument('mode',choices=['scan','watch','replay'])
     parser.add_argument('--csv',nargs='+')
     parser.add_argument('--btc')
+    parser.add_argument('--grid',choices=['234','135'],help='Equal thirds, targets in net risk units, no trailing')
+    parser.add_argument('--swing',action='store_true',help='Use a confirmed pivot as initial stop')
+    parser.add_argument('--lock',action='store_true',help='Move grid stop once to break-even after first fill')
     parser.add_argument('--three',action='store_true',help='Experimental 3-touch preset: SL 1%, TP1 2%, trail 0.5%')
     parser.add_argument('--sloped',action='store_true')
     parser.add_argument('--lookback',type=int,default=180)
@@ -217,7 +228,11 @@ if __name__=='__main__':
         if args.sloped or args.hold:
             parser.error('--three requires horizontal levels and no timeout')
         args.lookback,args.stop,args.target,args.trail=362,1,2,.5
-    rules=Rules(args.entry,args.take,args.exit,args.slip,args.trail,args.stop,args.target,hold=args.hold)
+    if (args.grid and args.hold) or (args.lock and not args.grid):
+        parser.error('--grid requires no timeout and --lock requires --grid')
+    rules=Rules(args.entry,args.take,args.exit,args.slip,args.trail,args.stop,args.target,
+                hold=args.hold,grid=tuple(map(int,args.grid or '')),lock=args.lock,swing=args.swing)
+    args.rules=rules
     if args.mode=='replay':
         if not args.csv:
             parser.error('--csv required')
