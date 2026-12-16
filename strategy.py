@@ -33,16 +33,34 @@ def trend(h):
             return d
     return 0
 
-def setup(b,d,offset=2,sloped=False):
+class Signal(NamedTuple):
+    level: float
+    entries: tuple
+    points: dict
+    touches: int
+    compression: float
+
+    @property
+    def score(self):
+        return sum(self.points.values())
+
+def btc_trend(hours):
+    if len(hours)<200:
+        return 0
+    spread=ema(hours,50)-ema(hours,200)
+    return (spread>0)-(spread<0)
+
+def signal(b,d,offset=2,sloped=False,hours=(),btc=0,flow=None):
     if not d or len(b)<60:
         return
-    b=b[-60:]
+    n=len(b)
     edge=[x.high if d==1 else -x.low for x in b]
     c=[d*x.close for x in b]
     a=atr(b[:-5])
     if a<=0 or atr(b[-6:])>.7*a or c[-1]<=c[-5]:
         return
-    piv=[i for i in range(2,55) if edge[i]==max(edge[i-2:i+3])]
+    compression=1-atr(b[-6:])/a
+    piv=[i for i in range(2,n-5) if edge[i]==max(edge[i-2:i+3])]
     for j in reversed(piv):
         for i in reversed(piv):
             if j-i<6 or min(c[i:j])>min(edge[i],edge[j])-a:
@@ -51,9 +69,29 @@ def setup(b,d,offset=2,sloped=False):
             if abs(slope)>.04*a or (not sloped and abs(edge[i]-edge[j])>.25*a):
                 continue
             base=edge[i] if sloped else max(edge[i],edge[j])
-            level=base+slope*(59-i)
-            if any(edge[k]>base+slope*(k-i)+.25*a for k in range(i,60)):
-                continue
+            level=base+slope*(n-1-i)
             entry=level-abs(level)*offset/10000
-            if 0<entry-c[-1]<=.6*a and max(edge[-5:])<entry:
-                return d*entry
+            if not (0<entry-c[-1]<=.6*a and max(edge[-5:])<entry):
+                continue
+            if any(edge[k]>base+slope*(k-i)+.25*a for k in range(i,n)):
+                continue
+            hits=[i,j]
+            for k in piv:
+                if (abs(edge[k]-base-slope*(k-i))<=.25*a
+                    and all(abs(k-r)>=6 for r in hits)):
+                    hits.append(k)
+            lows=[x.low if d==1 else -x.high for x in b[-5:]]
+            rising=sum(y>x for x,y in zip(lows,lows[1:]))
+            quiet=mean(x.volume for x in b[-5:])<mean(x.volume for x in b[-25:-5])
+            strong=hours and abs(ema(hours,20)-ema(hours,50))>=atr(hours)
+            points=dict(trend=15,strength=10 if strong else 0,
+                        level=15 if j-i>=15 else 10,touches=10 if len(hits)>=3 else 5,
+                        pressure=15 if rising>=3 else 10,compression=10 if compression>=.5 else 5,
+                        volume=10 if quiet else 0,book=flow['points'] if flow else 0,
+                        btc=5 if btc==d else 0)
+            prices=tuple(d*level*(1+d*k/10000) for k in (-offset,0,offset))
+            return Signal(d*level,prices,points,len(hits),compression)
+
+def setup(b,d,offset=2,sloped=False):
+    s=signal(b[-180:],d,offset,sloped)
+    return s.entries[0] if s else None

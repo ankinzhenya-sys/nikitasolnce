@@ -4,6 +4,15 @@ from urllib.parse import urlencode
 from urllib.error import HTTPError
 from strategy import Bar, trend, natr, setup
 
+from execution import Rules, Position
+from strategy import signal, btc_trend
+from flow import measure
+from statistics import mean
+from pathlib import Path
+from itertools import groupby
+from heapq import merge
+from types import SimpleNamespace
+
 MINUTE=60000
 
 def check(b,step):
@@ -34,106 +43,174 @@ def bars(s,tf,n,now):
     check(b,step)
     return b if len(b)==n and b[-1].time+step==end+1 else []
 
+def sample_flow(s,d):
+    first=get('depth',symbol=s,limit=20)
+    time.sleep(1)
+    last=get('depth',symbol=s,limit=20)
+    start,end=first['T'],last['T']
+    if end<=start:
+        return None
+    trades=get('aggTrades',symbol=s,startTime=start+1,endTime=end,limit=1000)
+    if len(trades)>=1000:
+        return None
+    return measure(first,last,trades,d,(end-start)/1000)
+
 def scan(args):
     info=get('exchangeInfo')
     symbols={x['symbol']:x for x in info['symbols'] if x['status']=='TRADING'
              and x['contractType']=='PERPETUAL' and x['quoteAsset']=='USDT'}
-    now=get('time')['serverTime']
     ranked=[]
+    now=get('time')['serverTime']
+    clock=time.monotonic()
+    def current():
+        return now+int(1000*(time.monotonic()-clock))
     for t in get('ticker/24hr'):
         s=t['symbol']
-        if s in symbols and float(t['quoteVolume'])>=50e6:
-            b=bars(s,'5m',100,now)
-            if b and natr(b)>=.35:
+        if s in symbols and float(t['quoteVolume'])>50e6:
+            b=bars(s,'5m',100,current())
+            if b:
                 ranked.append((natr(b),s))
     print('Candidates',len(ranked))
-    for score,s in sorted(ranked,reverse=True)[:10]:
-        d=trend(bars(s,'1h',100,now))
-        p=setup(bars(s,'1m',60,now),d,args.offset,args.sloped) if d else None
-        print(s,round(score,3),'NATR %', 'trend',d)
-        if p:
-            q=get('ticker/bookTicker',symbol=s)
-            bid,ask=float(q['bidPrice']),float(q['askPrice'])
-            filters={f['filterType']:f for f in symbols[s]['filters']}
-            if (0<bid<=ask<=bid*1.0003 and (ask<p if d==1 else bid>p)
-                and float(filters['MIN_NOTIONAL']['notional'])<=5
-                and get('time')['serverTime']//MINUTE==now//MINUTE):
-                print('WATCH',s,'LONG' if d==1 else 'SHORT',p,flush=True)
-
-def simulate(b,d,p,cost):
-    # One bar to activate. No favorable exit on activation bar.
-    if (b[0].high<p if d==1 else b[0].low>p):
-        return
-    gains=0
-    hits=0
-    for k,x in enumerate(b[:5]):
-        worst=x.low if d==1 else x.high
-        best=x.high if d==1 else x.low
-        if d*(worst/p-1)<=-.005+1e-12:
-            gains-=(3-hits)*.005
-            break
-        if k:
-            while hits<3 and d*(best/p-1)>=.01+.005*hits-1e-12:
-                gains+=.01+.005*hits
-                hits+=1
-        if hits==3:
-            break
-    else:
-        gains+=(3-hits)*d*(x.close/p-1)
-    return k+1,5*(gains/3-cost/10000)
-
-def replay(b,args):
-    check(b,MINUTE)
-    h,f=aggregate(b,60),aggregate(b,5)
-    if len(h)<101:
-        raise ValueError('Need at least 101 complete UTC hours')
-    equity=peak=100
-    dd=trades=wins=0
-    day=None
-    i=6000
-    while i+5<=len(b):
-        t=b[i].time
-        if day!=t//86400000:
-            day,start=t//86400000,equity
-        if equity<=start-1 or equity<5:
-            i+=1
+    btc=btc_trend(bars('BTCUSDT','1h',200,current()))
+    for score,s in sorted(ranked,reverse=True):
+        if score<args.min_natr:
             continue
-        if i==6000 or t%(60*MINUTE)==0:
-            end=(t-h[0].time)//(60*MINUTE)
-            d=trend(h[max(0,end-100):end])
-        if i==6000 or t%(5*MINUTE)==0:
-            end=(t-f[0].time)//(5*MINUTE)
-            active=natr(f[end-100:end])>=.35
-        p=setup(b[i-60:i],d,args.offset,args.sloped) if active and d else None
-        result=simulate(b[i:i+5],d,p,args.cost) if p and sum(x.volume for x in b[i-1440:i])>=50e6 else None
-        if result:
-            duration,pnl=result
-            equity+=pnl
-            peak=max(peak,equity)
-            dd=max(dd,peak-equity)
-            trades+=1
-            wins+=pnl>0
-            print(t,d,p,duration,round(pnl,6))
-            i+=duration+5
-        else:
-            i+=1
-    print(dict(trades=trades,wins=wins,balance=round(equity,5),max_drawdown_usdt=round(dd,5)))
+        now_s=current()
+        h=bars(s,'1h',100,now_s)
+        d=trend(h)
+        if not d:
+            continue
+        b=bars(s,'1m',args.lookback,now_s)
+        sig=signal(b,d,args.offset,args.sloped,h,btc)
+        if not sig:
+            continue
+        flow=sample_flow(s,d)
+        sig=signal(b,d,args.offset,args.sloped,h,btc,flow)
+        q=get('ticker/bookTicker',symbol=s)
+        bid,ask=float(q['bidPrice']),float(q['askPrice'])
+        filters={f['filterType']:f for f in symbols[s]['filters']}
+        minimum=float(filters['MIN_NOTIONAL']['notional'])
+        if (0<bid<=ask<=bid*1.0003 and (ask<sig.entries[0] if d==1 else bid>sig.entries[0])
+            and get('time')['serverTime']//MINUTE==now_s//MINUTE):
+            print(json.dumps(dict(symbol=s,direction=d,natr=score,btc=btc,flow=flow,
+                score=sig.score,signal=sig._asdict(),minimum=minimum,
+                status='LOW_SCORE' if sig.score<args.score else
+                'GRID_TOO_SMALL' if minimum>5/3 else 'WATCH')),flush=True)
+
+def read(path):
+    with open(path) as stream:
+        b=[Bar(int(r['time']),*map(float,[r[k] for k in ('high','low','close','quote_volume')]))
+           for r in csv.DictReader(stream)]
+    check(b,MINUTE)
+    return b
+
+def events(s,b):
+    return ((x.time,s,i) for i,x in enumerate(b))
+
+def replay(data,args,r,btc_data=None):
+    state={}
+    for s,b in data.items():
+        h,f=aggregate(b,60),aggregate(b,5)
+        if len(h)<101:
+            raise ValueError('Need at least 101 complete UTC hours')
+        state[s]=SimpleNamespace(h=h,f=f,volume=0,pos=None,hour=None,five=None)
+    btc_hours=aggregate(btc_data,60) if btc_data else []
+    btc_cache={}
+    balance=peak=100.
+    dd=reserved=0.
+    day=None
+    halted=False
+    trades=wins=0
+    stream=merge(*(events(s,b) for s,b in data.items()))
+    for t,group in groupby(stream,key=lambda item:item[0]):
+        if day!=t//86400000:
+            day,start=t//86400000,balance
+            halted=False
+        available=balance-reserved
+        halted=halted or balance<=start-1
+        for _,s,i in group:
+            b=data[s]
+            x=b[i]
+            st=state[s]
+            st.volume+=b[i-1].volume if i else 0
+            if i>1440:
+                st.volume-=b[i-1441].volume
+            if i<6000:
+                continue
+            if not st.pos:
+                if (i+5>len(b) or st.volume<=50e6 or halted or
+                    available<5 or i<args.lookback):
+                    continue
+                end=(t-st.h[0].time)//(60*MINUTE)
+                if st.hour!=end:
+                    st.hour=end
+                    st.hours=st.h[max(0,end-100):end]
+                    st.d=trend(st.hours)
+                end=(t-st.f[0].time)//(5*MINUTE)
+                if st.five!=end:
+                    st.five=end
+                    st.active=natr(st.f[end-100:end])>=args.min_natr
+                if not st.active or not st.d:
+                    continue
+                hour=t//3600000
+                if hour not in btc_cache:
+                    k=hour-btc_hours[0].time//3600000 if btc_hours else 0
+                    btc_cache[hour]=btc_trend(btc_hours[k-200:k]) if 200<=k<=len(btc_hours) else 0
+                sig=signal(b[i-args.lookback:i],st.d,args.offset,args.sloped,
+                           st.hours,btc_cache[hour])
+                if not sig or sig.score<args.score:
+                    continue
+                st.pos=Position.open(x,st.d,sig.entries,r)
+                if not st.pos:
+                    continue
+                available-=5
+                reserved+=st.pos.nominal
+                st.record=dict(symbol=s,time=t,side=st.d,score=sig.score,points=sig.points,
+                               level=sig.level,entries=st.pos.fills,avg=st.pos.avg,
+                               target=st.pos.target,initial_stop=st.pos.stop)
+                st.vol=mean(y.volume for y in b[i-20:i])
+                st.record['breakout_volume']=None
+            p=st.pos
+            if (st.record['breakout_volume'] is None and st.vol and
+                p.d*((x.high if p.d>0 else x.low)-st.record['level'])>=0):
+                st.record['breakout_volume']=x.volume/st.vol
+            if p.step(x):
+                reserved-=p.nominal
+                balance+=p.pnl
+                peak=max(peak,balance)
+                dd=max(dd,peak-balance)
+                trades+=1
+                wins+=p.pnl>0
+                print(json.dumps(dict(**st.record,end=t,reason=p.reason,tp1=p.half,
+                    last_stop=p.stop,fees=p.fees,slippage=p.slippage,pnl=p.pnl)))
+                st.pos=None
+    result=dict(trades=trades,wins=wins,balance=round(balance,6),max_drawdown_usdt=round(dd,6))
+    print(json.dumps(result))
+    return result
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser()
     parser.add_argument('mode',choices=['scan','watch','replay'])
-    parser.add_argument('--csv')
-    parser.add_argument('--offset',type=float,default=2)
-    parser.add_argument('--cost',type=float,default=12)
+    parser.add_argument('--csv',nargs='+')
+    parser.add_argument('--btc')
     parser.add_argument('--sloped',action='store_true')
+    parser.add_argument('--lookback',type=int,default=180)
+    parser.add_argument('--score',type=int,default=80)
+    for name,value in [('offset',2),('min-natr',0),('entry',5),('take',5),('exit',5),
+                       ('slip',1),('trail',.3),('stop',.5),('target',1)]:
+        parser.add_argument('--'+name,type=float,default=value)
     args=parser.parse_args()
-    if args.cost<0 or abs(args.offset)>20:
-        parser.error('Invalid cost or offset')
+    if not (0<args.offset<=20 and 125<=args.lookback<=1000 and
+            0<=args.score<=100 and args.min_natr>=0):
+        parser.error('Invalid offset, history, score or volatility')
+    rules=Rules(args.entry,args.take,args.exit,args.slip,args.trail,args.stop,args.target)
     if args.mode=='replay':
         if not args.csv:
             parser.error('--csv required')
-        with open(args.csv) as stream:
-            replay([Bar(int(r['time']),*map(float,[r[k] for k in ('high','low','close','quote_volume')])) for r in csv.DictReader(stream)],args)
+        data={Path(path).stem:read(path) for path in args.csv}
+        if len(data)!=len(args.csv):
+            parser.error('Provide unique symbol filenames')
+        replay(data,args,rules,read(args.btc) if args.btc else data.get('BTCUSDT'))
     else:
         while True:
             scan(args)
