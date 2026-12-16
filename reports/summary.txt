@@ -1,0 +1,34 @@
+1000PEPEUSDT 25
+SUIUSDT 21
+WIFUSDT 27
+FARTCOINUSDT 45
+1000BONKUSDT 12
+1000FLOKIUSDT 1
+PENGUUSDT 34
+DASHUSDT 39
+PIPPINUSDT 88
+ENAUSDT 34
+WLDUSDT 43
+VIRTUALUSDT 26
+TRUMPUSDT 17
+ZECUSDT 53
+SEIUSDT 3
+trades wins tp1 gross fees slip net drawdown
+1 base (73, 24, 3, -0.160015, 0.328406, 0.065681, -0.554102, 0.580179) Counter({'timeout': 49, 'stop': 21, 'trail': 3})
+median natr,median mfe 0.8198418130168733 0.2262790126810188
+Counter({'PIPPINUSDT': 17, 'PENGUUSDT': 11, 'DASHUSDT': 9, 'WIFUSDT': 7, 'ZECUSDT': 6, 'VIRTUALUSDT': 5, '1000BONKUSDT': 4, 'FARTCOINUSDT': 4, 'SUIUSDT': 3, 'ENAUSDT': 2, '1000PEPEUSDT': 2, '1000FLOKIUSDT': 1, 'WLDUSDT': 1, 'TRUMPUSDT': 1})
+1 active (225, 84, 16, 0.20455, 0.996744, 0.199349, -0.991543, 1.153398) Counter({'timeout': 150, 'stop': 61, 'trail-close': 7, 'trail': 7})
+median natr,median mfe 0.795818477379331 0.3085527412808764
+1 fast (227, 70, 23, -0.070849, 1.005121, 0.201024, -1.276995, 1.399557) Counter({'stop': 119, 'timeout': 86, 'trail-close': 12, 'trail': 10})
+median natr,median mfe 0.7963776092892453 0.3085527412808764
+1 higher (108, 37, 7, -0.086782, 0.485001, 0.097, -0.668783, 0.770866) Counter({'timeout': 56, 'stop': 45, 'trail-close': 4, 'trail': 3})
+median natr,median mfe 1.0873992573015296 0.361645192575627
+4 base (33, 13, 4, 0.090793, 0.143372, 0.028674, -0.081254, 0.203179) Counter({'timeout': 21, 'stop': 9, 'trail-close': 3})
+median natr,median mfe 0.8892176093448775 0.4283073128674264
+Counter({'ZECUSDT': 9, 'FARTCOINUSDT': 4, 'ENAUSDT': 4, 'WLDUSDT': 4, 'PIPPINUSDT': 3, 'DASHUSDT': 3, 'TRUMPUSDT': 2, '1000PEPEUSDT': 2, 'SEIUSDT': 1, 'VIRTUALUSDT': 1})
+4 active (99, 32, 8, 0.062822, 0.453349, 0.09067, -0.481196, 0.539544) Counter({'timeout': 67, 'stop': 25, 'trail-close': 5, 'trail': 2})
+median natr,median mfe 0.7230026612256198 0.2798131568759743
+4 fast (99, 26, 10, -0.073744, 0.45328, 0.090656, -0.61768, 0.631226) Counter({'stop': 51, 'timeout': 39, 'trail-close': 6, 'trail': 3})
+median natr,median mfe 0.7230026612256198 0.2798131568759743
+4 higher (40, 14, 6, 0.009302, 0.188458, 0.037692, -0.216848, 0.28074) Counter({'stop': 19, 'timeout': 16, 'trail-close': 5})
+median natr,median mfe 1.11251727226005 0.4432675665198116

@@ -11,11 +11,12 @@ class Rules:
     stop: float=.5
     target: float=1
     leg: float=5/3
+    hold: int=5
 
     def __post_init__(self):
         if not (all(0<=x<1000 for x in (self.entry,self.take,self.exit,self.slip))
                 and all(0<x<100 for x in (self.trail,self.stop,self.target))
-                and 0<self.leg<=5/3):
+                and 0<self.leg<=5/3 and self.hold>=1):
             raise ValueError('Invalid fees, size or distances')
 
     def breakeven(self,p,d):
@@ -74,7 +75,7 @@ class Position:
                 if d*(x.close-self.stop)<=0:
                     self.reason='trail-close'
                     price=self.stop
-        if self.age>=5 and not self.reason:
+        if self.age>=self.r.hold and not self.reason:
             self.reason='timeout'
         if self.reason:
             self.sell(price,self.qty,self.r.exit)

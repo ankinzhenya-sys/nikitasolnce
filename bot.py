@@ -14,6 +14,10 @@ from heapq import merge
 from types import SimpleNamespace
 
 MINUTE=60000
+# Explicit exclusions, not a market-cap ranking.
+MAJORS=frozenset(s+'USDT' for s in 'BTC ETH BNB SOL XRP DOGE ADA TRX BCH LTC LINK AVAX TON'.split())
+MIN_NATR=.5
+
 
 def check(b,step):
     if any(not (0<x.low<=x.close<=x.high and x.volume>=0) or x.time%step for x in b) or any(y.time-x.time!=step for x,y in zip(b,b[1:])):
@@ -66,7 +70,7 @@ def scan(args):
         return now+int(1000*(time.monotonic()-clock))
     for t in get('ticker/24hr'):
         s=t['symbol']
-        if s in symbols and float(t['quoteVolume'])>50e6:
+        if s not in MAJORS and s in symbols and float(t['quoteVolume'])>50e6:
             b=bars(s,'5m',100,current())
             if b:
                 ranked.append((natr(b),s))
@@ -109,6 +113,9 @@ def events(s,b):
 
 def replay(data,args,r,btc_data=None):
     state={}
+    data={s:b for s,b in data.items() if s.upper() not in MAJORS}
+    if not data:
+        raise ValueError('No eligible altcoin symbols')
     for s,b in data.items():
         h,f=aggregate(b,60),aggregate(b,5)
         if len(h)<101:
@@ -196,7 +203,7 @@ if __name__=='__main__':
     parser.add_argument('--sloped',action='store_true')
     parser.add_argument('--lookback',type=int,default=180)
     parser.add_argument('--score',type=int,default=80)
-    for name,value in [('offset',2),('min-natr',0),('entry',5),('take',5),('exit',5),
+    for name,value in [('offset',2),('min-natr',MIN_NATR),('entry',5),('take',5),('exit',5),
                        ('slip',1),('trail',.3),('stop',.5),('target',1)]:
         parser.add_argument('--'+name,type=float,default=value)
     args=parser.parse_args()

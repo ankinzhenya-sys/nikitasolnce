@@ -120,3 +120,18 @@ class Tests(unittest.TestCase):
         s=signal(b,-1)
         self.assertEqual(s.entries,(100.02,100.,99.98))
         self.assertEqual(len(Position.open(Bar(0,100.1,100,100,1),-1,s.entries,Rules()).fills),2)
+
+    def test_majors_are_not_scanned(self):
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        from bot import scan,MIN_NATR
+        markets=[dict(symbol=s,status='TRADING',contractType='PERPETUAL',
+                      quoteAsset='USDT',quoteVolume=60000000)
+                 for s in ('BTCUSDT','ETHUSDT','SOLUSDT','PENGUUSDT','SEIUSDT')]
+        def api(path):
+            return {'exchangeInfo':dict(symbols=markets),'time':dict(serverTime=0),
+                    'ticker/24hr':markets}[path]
+        with patch('bot.get',api), patch('bot.bars',return_value=sample()) as bars, patch('bot.natr',side_effect=[.49,.55]), patch('builtins.print'):
+            scan(SimpleNamespace(min_natr=MIN_NATR))
+        self.assertEqual([c.args[:2] for c in bars.call_args_list],
+            [('PENGUUSDT','5m'),('SEIUSDT','5m'),('BTCUSDT','1h'),('SEIUSDT','1h')])
