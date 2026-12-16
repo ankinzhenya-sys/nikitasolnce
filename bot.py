@@ -5,8 +5,7 @@ from urllib.error import HTTPError
 from strategy import Bar, trend, natr, setup
 
 from execution import Rules, Position
-from strategy import signal, btc_trend
-from flow import measure
+from strategy import signal, btc_trend, quality
 from statistics import mean
 from pathlib import Path
 from itertools import groupby
@@ -47,17 +46,15 @@ def bars(s,tf,n,now):
     check(b,step)
     return b if len(b)==n and b[-1].time+step==end+1 else []
 
-def sample_flow(s,d):
-    first=get('depth',symbol=s,limit=20)
-    time.sleep(1)
-    last=get('depth',symbol=s,limit=20)
-    start,end=first['T'],last['T']
-    if end<=start:
-        return None
-    trades=get('aggTrades',symbol=s,startTime=start+1,endTime=end,limit=1000)
-    if len(trades)>=1000:
-        return None
-    return measure(first,last,trades,d,(end-start)/1000)
+def entry_signal(b,d,h,btc,args):
+    if getattr(args,'three',False):
+        if len(b)<362:
+            return
+        sig=signal(b[-360:],d,args.offset,False,h,btc)
+        if sig and quality(b[-362:],d,sig.level)['three']:
+            return sig
+        return
+    return signal(b,d,args.offset,args.sloped,h,btc)
 
 def scan(args):
     info=get('exchangeInfo')
@@ -85,18 +82,16 @@ def scan(args):
         if not d:
             continue
         b=bars(s,'1m',args.lookback,now_s)
-        sig=signal(b,d,args.offset,args.sloped,h,btc)
+        sig=entry_signal(b,d,h,btc,args)
         if not sig:
             continue
-        flow=sample_flow(s,d)
-        sig=signal(b,d,args.offset,args.sloped,h,btc,flow)
         q=get('ticker/bookTicker',symbol=s)
         bid,ask=float(q['bidPrice']),float(q['askPrice'])
         filters={f['filterType']:f for f in symbols[s]['filters']}
         minimum=float(filters['MIN_NOTIONAL']['notional'])
         if (0<bid<=ask<=bid*1.0003 and (ask<sig.entries[0] if d==1 else bid>sig.entries[0])
             and get('time')['serverTime']//MINUTE==now_s//MINUTE):
-            print(json.dumps(dict(symbol=s,direction=d,natr=score,btc=btc,flow=flow,
+            print(json.dumps(dict(symbol=s,direction=d,natr=score,btc=btc,
                 score=sig.score,signal=sig._asdict(),minimum=minimum,
                 status='LOW_SCORE' if sig.score<args.score else
                 'GRID_TOO_SMALL' if minimum>5/3 else 'WATCH')),flush=True)
@@ -163,8 +158,7 @@ def replay(data,args,r,btc_data=None):
                 if hour not in btc_cache:
                     k=hour-btc_hours[0].time//3600000 if btc_hours else 0
                     btc_cache[hour]=btc_trend(btc_hours[k-200:k]) if 200<=k<=len(btc_hours) else 0
-                sig=signal(b[i-args.lookback:i],st.d,args.offset,args.sloped,
-                           st.hours,btc_cache[hour])
+                sig=entry_signal(b[i-args.lookback:i],st.d,st.hours,btc_cache[hour],args)
                 if not sig or sig.score<args.score:
                     continue
                 st.pos=Position.open(x,st.d,sig.entries,r)
@@ -207,6 +201,7 @@ if __name__=='__main__':
     parser.add_argument('mode',choices=['scan','watch','replay'])
     parser.add_argument('--csv',nargs='+')
     parser.add_argument('--btc')
+    parser.add_argument('--three',action='store_true',help='Experimental 3-touch preset: SL 1%, TP1 2%, trail 0.5%')
     parser.add_argument('--sloped',action='store_true')
     parser.add_argument('--lookback',type=int,default=180)
     parser.add_argument('--hold',type=int,default=0,help='0 disables timeout')
@@ -216,8 +211,12 @@ if __name__=='__main__':
         parser.add_argument('--'+name,type=float,default=value)
     args=parser.parse_args()
     if not (0<args.offset<=20 and 125<=args.lookback<=1000 and
-            0<=args.score<=100 and args.min_natr>=0):
+            0<=args.score<=90 and args.min_natr>=0):
         parser.error('Invalid offset, history, score or volatility')
+    if args.three:
+        if args.sloped or args.hold:
+            parser.error('--three requires horizontal levels and no timeout')
+        args.lookback,args.stop,args.target,args.trail=362,1,2,.5
     rules=Rules(args.entry,args.take,args.exit,args.slip,args.trail,args.stop,args.target,hold=args.hold)
     if args.mode=='replay':
         if not args.csv:

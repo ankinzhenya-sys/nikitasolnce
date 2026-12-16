@@ -23,9 +23,9 @@ class Candle(NamedTuple):
     count:int
     buy:float
 
-def read_months(s):
+def read_months(s,months=MONTHS):
     bars=[]
-    for m in MONTHS:
+    for m in months:
         y,k=map(int,m.split('-'))
         start=calendar.timegm((y,k,1,0,0,0))*1000
         with zipfile.ZipFile(ROOT/f'{s}-1m-{m}.zip') as z:
@@ -56,7 +56,7 @@ def patterns(prev,x,d):
         kinds.append('reclaim')
     return kinds
 
-def setups(b,btc):
+def setups(b,btc,legacy=False):
     h,f=aggregate(b,60),aggregate(b,5)
     vol=sum(x.volume for x in b[:1440])
     start=month(1)
@@ -83,12 +83,12 @@ def setups(b,btc):
             sig=signal(b[i-180:i],d,2,False,hours,btc[i//60])
             if sig and sig.score>=80:
                 yield i,d,'grid',sig.entries,n
-        if n>=.7:
+        if legacy and n>=.7:
             for kind in patterns(b[i-21:i-1],b[i-1],d):
                 yield i,d,kind,(x.opening,)*3,n
 
-def trades(s,b,btc):
-    for i,d,kind,prices,n in setups(b,btc):
+def trades(s,b,btc,legacy=False):
+    for i,d,kind,prices,n in setups(b,btc,legacy):
         for hold in (5,0):
             p=Position.open(b[i],d,prices,Rules(hold=hold))
             if p is None:
@@ -105,11 +105,11 @@ def trades(s,b,btc):
                        tp1=p.half,reason=p.reason or 'open',gross=p.gross,fees=p.fees,
                        slip=p.slippage,net=p.pnl if p.reason else p.mark(x.close))
 
-def build():
+def build(legacy=False):
     h=aggregate(read_months('BTCUSDT'),60)
     btc=[btc_trend(h[max(0,i-200):i]) for i in range(len(h))]
     for s in SYMS:
-        rows=list(trades(s,read_months(s),btc))
+        rows=list(trades(s,read_months(s),btc,legacy))
         (ROOT/(s+'.json')).write_text(json.dumps(rows))
         print(s,len(rows),flush=True)
 
@@ -174,5 +174,6 @@ if __name__=='__main__':
     ROOT.mkdir(exist_ok=True)
     with ThreadPoolExecutor(5) as pool:
         list(pool.map(download,[f'{s}-1m-{m}.zip' for s in ('BTCUSDT',)+SYMS for m in MONTHS]))
-    build()
+    import sys
+    build(legacy='--legacy' in sys.argv)
     report()

@@ -50,7 +50,7 @@ def btc_trend(hours):
     spread=ema(hours,50)-ema(hours,200)
     return (spread>0)-(spread<0)
 
-def signal(b,d,offset=2,sloped=False,hours=(),btc=0,flow=None):
+def signal(b,d,offset=2,sloped=False,hours=(),btc=0):
     if not d or len(b)<60:
         return
     n=len(b)
@@ -63,7 +63,7 @@ def signal(b,d,offset=2,sloped=False,hours=(),btc=0,flow=None):
     piv=[i for i in range(2,n-5) if edge[i]==max(edge[i-2:i+3])]
     for j in reversed(piv):
         for i in reversed(piv):
-            if j-i<6 or min(c[i:j])>min(edge[i],edge[j])-a:
+            if j-i<6:
                 continue
             slope=(edge[j]-edge[i])/(j-i) if sloped else 0
             if abs(slope)>.04*a or (not sloped and abs(edge[i]-edge[j])>.25*a):
@@ -72,6 +72,8 @@ def signal(b,d,offset=2,sloped=False,hours=(),btc=0,flow=None):
             level=base+slope*(n-1-i)
             entry=level-abs(level)*offset/10000
             if not (0<entry-c[-1]<=.6*a and max(edge[-5:])<entry):
+                continue
+            if min(c[i:j])>min(edge[i],edge[j])-a:
                 continue
             if any(edge[k]>base+slope*(k-i)+.25*a for k in range(i,n)):
                 continue
@@ -87,7 +89,7 @@ def signal(b,d,offset=2,sloped=False,hours=(),btc=0,flow=None):
             points=dict(trend=15,strength=10 if strong else 0,
                         level=15 if j-i>=15 else 10,touches=10 if len(hits)>=3 else 5,
                         pressure=15 if rising>=3 else 10,compression=10 if compression>=.5 else 5,
-                        volume=10 if quiet else 0,book=flow['points'] if flow else 0,
+                        volume=10 if quiet else 0,
                         btc=5 if btc==d else 0)
             prices=tuple(d*level*(1+d*k/10000) for k in (-offset,0,offset))
             return Signal(d*level,prices,points,len(hits),compression)
@@ -95,3 +97,22 @@ def signal(b,d,offset=2,sloped=False,hours=(),btc=0,flow=None):
 def setup(b,d,offset=2,sloped=False):
     s=signal(b[-180:],d,offset,sloped)
     return s.entries[0] if s else None
+
+def quality(b,d,level):
+    a=atr(b[-180:-5])
+    edge=[x.high if d==1 else -x.low for x in b]
+    c=[d*x.close for x in b]
+    z=d*level
+    piv=[j for j in range(2,len(b)-2) if edge[j]==max(edge[j-2:j+3])]
+    last_break=max((j for j,v in enumerate(edge) if v>z+.25*a),default=-1)
+    hits=[]
+    for j in piv:
+        if j<=last_break or j>=len(b)-5 or abs(edge[j]-z)>.25*a:
+            continue
+        if not hits or (j-hits[-1]>=6 and min(c[hits[-1]:j])<=z-a):
+            hits.append(j)
+    depths=[(z-min(c[u:v]))/a for u,v in zip(hits,hits[1:])]
+    obstacle=any(z+.25*a<edge[j]<z+.015*level for j in piv)
+    return dict(three=len(hits)>=3,age=bool(hits and 30<=len(b)-hits[0]<=360),
+                bounce=bool(depths and min(depths)>=1.5),clear=not obstacle,
+                shrink=len(depths)>=2 and depths[-2]>depths[-1]>((z-min(c[hits[-1]:]))/a))

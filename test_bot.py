@@ -110,8 +110,8 @@ class Tests(unittest.TestCase):
         b=sample()
         sig=signal(b,1)
         quiet=b[:-5]+[x._replace(volume=10) for x in b[-5:]]
-        boosted=signal(quiet,1,btc=1,flow={'points':10})
-        self.assertEqual(boosted.score,sig.score+25)
+        boosted=signal(quiet,1,btc=1)
+        self.assertEqual(boosted.score,sig.score+15)
         self.assertEqual(boosted.entries,(99.98,100.,100.02))
 
     def test_legs_short(self):
