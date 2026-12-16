@@ -5,6 +5,7 @@ from urllib.error import HTTPError
 from strategy import Bar, trend, natr, setup
 
 from execution import Rules, Position
+from fast_entry import MODES,local_setup
 from strategy import signal, btc_trend, quality, swing_stop
 from statistics import mean
 from pathlib import Path
@@ -47,6 +48,8 @@ def bars(s,tf,n,now):
     return b if len(b)==n and b[-1].time+step==end+1 else []
 
 def entry_signal(b,d,h,btc,args):
+    if getattr(args,'local',None):
+        return local_setup(b,d,args.local,args.offset)
     if getattr(args,'three',False):
         if len(b)<362:
             return
@@ -105,7 +108,8 @@ def scan(args):
         if (0<bid<=ask<=bid*1.0003 and (ask<sig.entries[0] if d==1 else bid>sig.entries[0])
             and get('time')['serverTime']//MINUTE==now_s//MINUTE):
             print(json.dumps(dict(symbol=s,direction=d,natr=score,btc=btc,
-                score=sig.score,signal=sig._asdict(),minimum=minimum,
+                score=None if getattr(args,'local',None) else sig.score,
+                signal=sig._asdict(),minimum=minimum,
                 full_fill_plan=dict(stop=preview.stop,risk=preview.risk,
                                     targets=preview.targets or [preview.target]),
                 status='LOW_SCORE' if sig.score<args.score else
@@ -135,7 +139,8 @@ def replay(data,args,r,btc_data=None):
     btc_cache={}
     balance=peak=100.
     dd=reserved=0.
-    day=None
+    day=local_date=None
+    daily_entries=0
     halted=False
     trades=wins=0
     stream=merge(*(events(s,b) for s,b in data.items()))
@@ -143,6 +148,9 @@ def replay(data,args,r,btc_data=None):
         if day!=t//86400000:
             day,start=t//86400000,balance
             halted=False
+        msk=(t+180*MINUTE)//86400000
+        if local_date!=msk:
+            local_date,daily_entries=msk,0
         available=balance-reserved
         halted=halted or balance<=start-1
         for _,s,i in group:
@@ -155,6 +163,8 @@ def replay(data,args,r,btc_data=None):
             if i<6000:
                 continue
             if not st.pos:
+                if getattr(args,'daily_cap',0) and daily_entries>=args.daily_cap:
+                    continue
                 if (not entry_time_allowed(t,args) or st.volume<=50e6 or halted or
                     available<5 or i<args.lookback):
                     continue
@@ -180,6 +190,7 @@ def replay(data,args,r,btc_data=None):
                 st.pos=Position.open(x,st.d,sig.entries,r,anchor)
                 if not st.pos:
                     continue
+                daily_entries+=1
                 available-=5
                 reserved+=st.pos.nominal
                 st.record=dict(symbol=s,time=t,side=st.d,score=sig.score,points=sig.points,
@@ -221,6 +232,8 @@ if __name__=='__main__':
     parser.add_argument('--swing',action='store_true',help='Use a confirmed pivot as initial stop')
     parser.add_argument('--lock',action='store_true',help='Move grid stop once to break-even after first fill')
     parser.add_argument('--utc-pm',action='store_true',help='Only allow new entries from 12:00 UTC until midnight')
+    parser.add_argument('--local',choices=MODES,help='Experimental minute entry without legacy scoring')
+    parser.add_argument('--daily-cap',type=int,default=0,help='Replay only: maximum new positions per Moscow day')
     parser.add_argument('--three',action='store_true',help='Experimental 3-touch preset: SL 1%, TP1 2%, trail 0.5%')
     parser.add_argument('--sloped',action='store_true')
     parser.add_argument('--lookback',type=int,default=180)
@@ -233,6 +246,12 @@ if __name__=='__main__':
     if not (0<args.offset<=20 and 125<=args.lookback<=1000 and
             0<=args.score<=90 and args.min_natr>=0):
         parser.error('Invalid offset, history, score or volatility')
+    if args.daily_cap<0 or (args.daily_cap and args.mode!='replay'):
+        parser.error('--daily-cap applies to replay only')
+    if args.local:
+        if args.three or args.sloped or args.swing:
+            parser.error('--local cannot use --three, --sloped or --swing')
+        args.lookback,args.score=20,0
     if args.three:
         if args.sloped or args.hold:
             parser.error('--three requires horizontal levels and no timeout')
